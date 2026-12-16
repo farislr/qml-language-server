@@ -824,6 +824,132 @@ Item {
 	require.NotEqual(t, "ERROR", root.Type(lang))
 }
 
+// nodesOfType returns every descendant node with the given exact node type.
+func nodesOfType(node *gotreesitter.Node, lang *gotreesitter.Language, typ string) []*gotreesitter.Node {
+	var result []*gotreesitter.Node
+	if node == nil {
+		return result
+	}
+	if node.Type(lang) == typ {
+		result = append(result, node)
+	}
+	for i := range node.ChildCount() {
+		result = append(result, nodesOfType(node.Child(i), lang, typ)...)
+	}
+	return result
+}
+
+// namedChildTypes lists the types of the named children of node.
+func namedChildTypes(node *gotreesitter.Node, lang *gotreesitter.Language) []string {
+	var types []string
+	for i := range node.NamedChildCount() {
+		types = append(types, node.NamedChild(i).Type(lang))
+	}
+	return types
+}
+
+func TestQmljsObjectShorthand(t *testing.T) {
+	lang, err := QmljsLanguage()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name    string
+		content string
+		// container is the exact node type holding the object members.
+		container string
+		// wantMembers are the expected named child types of the container, in order.
+		wantMembers []string
+		// wantShorthand is the number of shorthand_property_identifier nodes.
+		wantShorthand int
+		// wantPattern is the number of shorthand_property_identifier_pattern nodes.
+		wantPattern int
+	}{
+		{
+			name: "return shorthand",
+			content: `Item {
+    function make() {
+        return { id, filePath };
+    }
+}`,
+			container:     "object",
+			wantMembers:   []string{"shorthand_property_identifier", "shorthand_property_identifier"},
+			wantShorthand: 2,
+		},
+		{
+			name:          "single shorthand",
+			content:       `Item { function f(id) { return { id }; } }`,
+			container:     "object",
+			wantMembers:   []string{"shorthand_property_identifier"},
+			wantShorthand: 1,
+		},
+		{
+			name: "multi shorthand",
+			content: `Item {
+    Component.onCompleted: {
+        consume({ id, filePath, size });
+    }
+}`,
+			container:     "object",
+			wantMembers:   []string{"shorthand_property_identifier", "shorthand_property_identifier", "shorthand_property_identifier"},
+			wantShorthand: 3,
+		},
+		{
+			name: "argument mixed with explicit keys",
+			content: `Item {
+    Component.onCompleted: {
+        consume({ id, filePath: "main.qml" });
+    }
+}`,
+			container:     "object",
+			wantMembers:   []string{"shorthand_property_identifier", "pair"},
+			wantShorthand: 1,
+		},
+		{
+			name: "object destructuring",
+			content: `Item {
+    Component.onCompleted: {
+        const { filePath } = value;
+    }
+}`,
+			container:   "object_pattern",
+			wantMembers: []string{"shorthand_property_identifier_pattern"},
+			wantPattern: 1,
+		},
+		{
+			name: "object destructuring with default",
+			content: `Item {
+    Component.onCompleted: {
+        const { x = 1, y } = value;
+    }
+}`,
+			container:   "object_pattern",
+			wantMembers: []string{"object_assignment_pattern", "shorthand_property_identifier_pattern"},
+			wantPattern: 2,
+		},
+	}
+
+	parser := gotreesitter.NewParser(lang)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree, err := parser.Parse([]byte(tt.content))
+			require.NoError(t, err)
+			require.NotNil(t, tree)
+			defer tree.Release()
+
+			root := tree.RootNode()
+			require.NotNil(t, root)
+			require.False(t, root.HasError())
+
+			containers := nodesOfType(root, lang, tt.container)
+			require.Len(t, containers, 1, "expected exactly one %s node", tt.container)
+			require.Equal(t, tt.wantMembers, namedChildTypes(containers[0], lang))
+
+			require.Len(t, nodesOfType(root, lang, "shorthand_property_identifier"), tt.wantShorthand)
+			require.Len(t, nodesOfType(root, lang, "shorthand_property_identifier_pattern"), tt.wantPattern)
+		})
+	}
+}
+
 func TestQmljsParseLogicalOperators(t *testing.T) {
 	lang, err := QmljsLanguage()
 	require.NoError(t, err)

@@ -47,7 +47,8 @@ func hoverBody(node *gotreesitter.Node, lang *gotreesitter.Language, content []b
 	nodeText := string(content[node.StartByte():node.EndByte()])
 
 	switch node.Type(lang) {
-	case "identifier", "property_identifier", "nested_identifier", "type_identifier", "shorthand_property_identifier":
+	case "identifier", "property_identifier", "nested_identifier", "type_identifier",
+		"shorthand_property_identifier", "shorthand_property_identifier_pattern":
 		return identifierHover(nodeText, node, lang, content)
 	case "ui_object_definition":
 		return typeHoverOrGeneric(extractObjectType(node, lang, content))

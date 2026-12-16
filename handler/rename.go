@@ -27,20 +27,23 @@ func (h *Handler) Rename(_ context.Context, params *lsp.RenameParams) (*lsp.Work
 	content := []byte(doc)
 
 	node := h.parser.GetNodeAt(uri, params.Position, content)
-	if node == nil || node.Type(lang) != "identifier" {
+	if node == nil || !isVariableIdentifier(node.Type(lang)) {
 		return nil, nil
 	}
 	target := string(content[node.StartByte():node.EndByte()])
 
 	var edits []lsp.TextEdit
-	walkTree(root, func(n *gotreesitter.Node) bool {
-		if n.Type(lang) == "identifier" && string(content[n.StartByte():n.EndByte()]) == target {
-			edits = append(edits, lsp.TextEdit{
-				Range:   nodeRange(content, n),
-				NewText: params.NewName,
-			})
+	var shorthandText string
+	walkIdentifierOccurrences(root, lang, content, target, func(n *gotreesitter.Node, kind string) {
+		newText := params.NewName
+		if isShorthandIdentifier(kind) && target != newText {
+			// Expand shorthand without changing the property name.
+			if shorthandText == "" {
+				shorthandText = target + ": " + newText
+			}
+			newText = shorthandText
 		}
-		return true
+		edits = append(edits, lsp.TextEdit{Range: nodeRange(content, n), NewText: newText})
 	})
 
 	return &lsp.WorkspaceEdit{
@@ -57,7 +60,7 @@ func (h *Handler) PrepareRename(_ context.Context, params *lsp.PrepareRenamePara
 
 	content := []byte(doc)
 	node := h.parser.GetNodeAt(uri, params.Position, content)
-	if node == nil || node.Type(h.parser.Language()) != "identifier" {
+	if node == nil || !isVariableIdentifier(node.Type(h.parser.Language())) {
 		return nil, nil
 	}
 

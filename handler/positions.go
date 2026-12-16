@@ -78,11 +78,38 @@ func nodeLocation(uri lsp.DocumentURI, content []byte, node *gotreesitter.Node) 
 	return lsp.Location{URI: uri, Range: nodeRange(content, node)}
 }
 
+func isShorthandIdentifier(kind string) bool {
+	return kind == "shorthand_property_identifier" || kind == "shorthand_property_identifier_pattern"
+}
+
+func isVariableIdentifier(kind string) bool {
+	return kind == "identifier" || isShorthandIdentifier(kind)
+}
+
+// walkIdentifierOccurrences visits shorthand as a variable, not a property key.
+func walkIdentifierOccurrences(root *gotreesitter.Node, lang *gotreesitter.Language, content []byte, target string, visit func(*gotreesitter.Node, string)) {
+	walkTree(root, func(n *gotreesitter.Node) bool {
+		kind := n.Type(lang)
+		if isVariableIdentifier(kind) {
+			if string(content[n.StartByte():n.EndByte()]) == target {
+				visit(n, kind)
+			}
+			return false
+		}
+		return kind != "property_identifier"
+	})
+}
+
 // findSmallestNodeAt descends into node's subtree to find the tightest node
 // whose byte range contains offset. Returns nil when offset is outside node.
-func findSmallestNodeAt(node *gotreesitter.Node, offset uint32, _ *gotreesitter.Language) *gotreesitter.Node {
+// Property alias nodes are returned as-is instead of descending into them.
+func findSmallestNodeAt(node *gotreesitter.Node, offset uint32, lang *gotreesitter.Language) *gotreesitter.Node {
 	if node == nil || offset < node.StartByte() || offset > node.EndByte() {
 		return nil
+	}
+	kind := node.Type(lang)
+	if kind == "property_identifier" || isShorthandIdentifier(kind) {
+		return node
 	}
 	for i := 0; i < node.ChildCount(); i++ {
 		child := node.Child(i)
@@ -90,7 +117,7 @@ func findSmallestNodeAt(node *gotreesitter.Node, offset uint32, _ *gotreesitter.
 			continue
 		}
 		if offset >= child.StartByte() && offset <= child.EndByte() {
-			if smaller := findSmallestNodeAt(child, offset, nil); smaller != nil {
+			if smaller := findSmallestNodeAt(child, offset, lang); smaller != nil {
 				return smaller
 			}
 		}

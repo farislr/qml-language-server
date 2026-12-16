@@ -27,17 +27,14 @@ func (h *Handler) References(_ context.Context, params *lsp.ReferenceParams) ([]
 	content := []byte(doc)
 
 	node := h.parser.GetNodeAt(uri, params.Position, content)
-	if node == nil || node.Type(lang) != "identifier" {
+	if node == nil || !isVariableIdentifier(node.Type(lang)) {
 		return nil, nil
 	}
 
 	target := string(content[node.StartByte():node.EndByte()])
 	var locations []lsp.Location
-	walkTree(root, func(n *gotreesitter.Node) bool {
-		if n.Type(lang) == "identifier" && string(content[n.StartByte():n.EndByte()]) == target {
-			locations = append(locations, nodeLocation(uri, content, n))
-		}
-		return true
+	walkIdentifierOccurrences(root, lang, content, target, func(n *gotreesitter.Node, _ string) {
+		locations = append(locations, nodeLocation(uri, content, n))
 	})
 	return locations, nil
 }

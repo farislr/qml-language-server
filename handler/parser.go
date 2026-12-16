@@ -92,7 +92,7 @@ func (p *QMLParser) GetNodeAt(uri lsp.DocumentURI, pos lsp.Position, content []b
 	} else if offset > 0 && isWordByte(contentByteAt(content, offset-1)) && !isWordByte(contentByteAt(content, offset)) {
 		offset--
 	}
-	return findSmallestNodeAt(root, offset, nil)
+	return findSmallestNodeAt(root, offset, p.lang)
 }
 
 func contentByteAt(content []byte, i uint32) byte {

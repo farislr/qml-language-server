@@ -214,17 +214,14 @@ func (h *Handler) DocumentHighlight(_ context.Context, params *lsp.DocumentHighl
 	lang := h.parser.Language()
 	content := []byte(doc)
 	node := h.parser.GetNodeAt(uri, params.Position, content)
-	if node == nil || node.Type(lang) != "identifier" {
+	if node == nil || !isVariableIdentifier(node.Type(lang)) {
 		return nil, nil
 	}
 	target := string(content[node.StartByte():node.EndByte()])
 
 	var highlights []lsp.DocumentHighlight
-	walkTree(root, func(n *gotreesitter.Node) bool {
-		if n.Type(lang) == "identifier" && string(content[n.StartByte():n.EndByte()]) == target {
-			highlights = append(highlights, lsp.DocumentHighlight{Range: nodeRange(content, n)})
-		}
-		return true
+	walkIdentifierOccurrences(root, lang, content, target, func(n *gotreesitter.Node, _ string) {
+		highlights = append(highlights, lsp.DocumentHighlight{Range: nodeRange(content, n)})
 	})
 	return highlights, nil
 }
