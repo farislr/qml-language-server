@@ -40,6 +40,9 @@ func (h *Handler) Definition(_ context.Context, params *lsp.DefinitionParams) ([
 	if target := findPropertyDefinition(propertyNode, root, lang, content); target != nil {
 		return []lsp.Location{nodeLocation(uri, content, target)}, nil
 	}
+	if target, ok := h.findSingletonDefinition(propertyNode, root, lang, content, uri); ok {
+		return []lsp.Location{target}, nil
+	}
 	return findDefinition(node, lang, content, root, uri), nil
 }
 

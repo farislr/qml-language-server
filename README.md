@@ -23,7 +23,7 @@ A Go-based Language Server for QML (Qt Meta-Object Language) that provides intel
   - Anchor completions (`fill`, `centerIn`, `top`, `bottom`, etc.)
   - [Quickshell](https://quickshell.org/) types, imports, singletons, and boilerplate snippets
   - Workspace components (user-defined `.qml` files)
-- **Go to Definition** - Jumps to IDs and property declarations in the current QML file, to workspace component files (e.g. `MyButton` → `MyButton.qml`), and to imports for built-in types
+- **Go to Definition** - Jumps to local IDs and properties, workspace components, and singletons or their properties imported through Quickshell's `qs` namespace. Built-in types jump to their imports.
 - **Document Links** - `import` statements are clickable — named modules jump to the `qmldir` discovered at startup; relative `import "./components"` jumps to the target directory's `qmldir`
 - **Find References** - Find all uses of an identifier
 - **Diagnostics** - Parse error highlighting from tree-sitter
