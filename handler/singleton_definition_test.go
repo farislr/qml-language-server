@@ -274,3 +274,175 @@ SettingsData {
 		t.Errorf("definition line = %d, want %d (open document overlay)", locs[0].Range.Start.Line, want)
 	}
 }
+
+func TestDefinitionSingletonRespectsJSShadowing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		needle string
+		nth    int
+		// wantSingleton reports whether the reference must still reach the
+		// singleton file. A shadowed name must not jump across files.
+		wantSingleton bool
+	}{
+		{
+			name: "function parameter shadows",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    function use(SettingsData) {
+        return SettingsData.batteryChargeLimit
+    }
+}
+`,
+			needle: "SettingsData",
+			nth:    1,
+		},
+		{
+			name: "local const shadows",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    function use() {
+        const SettingsData = 1
+        return SettingsData.batteryChargeLimit
+    }
+}
+`,
+			needle: "SettingsData",
+			nth:    1,
+		},
+		{
+			name: "sibling block does not shadow",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    function use() {
+        if (true) {
+            const SettingsData = 1
+        }
+        return SettingsData.batteryChargeLimit
+    }
+}
+`,
+			needle:        "SettingsData",
+			nth:           1,
+			wantSingleton: true,
+		},
+		{
+			name: "function scoped var in nested block shadows",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    function use() {
+        if (true) {
+            var SettingsData = 1
+        }
+        return SettingsData.batteryChargeLimit
+    }
+}
+`,
+			needle: "SettingsData",
+			nth:    1,
+		},
+		{
+			name: "destructured parameter shadows",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    function use({ SettingsData }) {
+        return SettingsData.batteryChargeLimit
+    }
+}
+`,
+			needle: "SettingsData",
+			nth:    1,
+		},
+		{
+			name: "destructured local declaration shadows",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    function use(value) {
+        const { SettingsData } = value
+        return SettingsData.batteryChargeLimit
+    }
+}
+`,
+			needle: "SettingsData",
+			nth:    1,
+		},
+		{
+			name: "alias shadow blocks qualified access",
+			source: `import QtQuick
+import qs.Common as Common
+
+Item {
+    function use() {
+        const Common = 1
+        return Common.SettingsData.batteryChargeLimit
+    }
+}
+`,
+			needle: "Common.SettingsData",
+			nth:    0,
+		},
+		{
+			name: "computed method name is outside parameter scope",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    property var methods: ({ [SettingsData.batteryChargeLimit](SettingsData) {} })
+}
+`,
+			needle:        "batteryChargeLimit",
+			wantSingleton: true,
+		},
+		{
+			name: "unshadowed reference still jumps",
+			source: `import QtQuick
+import qs.Common
+
+Item {
+    property int limit: SettingsData.batteryChargeLimit
+}
+`,
+			needle:        "SettingsData",
+			nth:           0,
+			wantSingleton: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, sourcePath, _ := newSingletonFixture(t)
+			h, targetURI := setupSingletonHandler(t, sourcePath, tc.source, singletonTargetSource)
+
+			locs, err := h.Definition(context.Background(), &lsp.DefinitionParams{
+				TextDocumentPositionParams: lsp.TextDocumentPositionParams{
+					TextDocument: lsp.TextDocumentIdentifier{URI: lsp.DocumentURI(pathToURI(sourcePath))},
+					Position:     posOf(t, tc.source, tc.needle, tc.nth),
+				},
+			})
+			if err != nil {
+				t.Fatalf("Definition: %v", err)
+			}
+			for _, loc := range locs {
+				if loc.URI == targetURI {
+					if !tc.wantSingleton {
+						t.Errorf("shadowed name jumped to the singleton file at %v", loc.Range)
+					}
+					return
+				}
+			}
+			if tc.wantSingleton {
+				t.Fatalf("expected a location in %q, got %v", targetURI, locs)
+			}
+		})
+	}
+}

@@ -23,13 +23,20 @@ func (h *Handler) findSingletonDefinition(node, root *gotreesitter.Node, lang *g
 	}
 	text := func(n *gotreesitter.Node) string { return string(content[n.StartByte():n.EndByte()]) }
 	if node == object && node.Type(lang) == "identifier" {
-		return h.quickshellSingletonLocation(root, lang, content, uri, "", text(node), "")
+		name := text(node)
+		if startsUpper(name) && !hasLocalJSBinding(node, lang, content, name) {
+			return h.quickshellSingletonLocation(root, lang, content, uri, "", name, "")
+		}
+		return lsp.Location{}, false
 	}
 	if node != member.ChildByFieldName("property", lang) || node.Type(lang) != "property_identifier" {
 		return lsp.Location{}, false
 	}
 	if object.Type(lang) == "identifier" {
 		owner, name := text(object), text(node)
+		if (!startsUpper(owner) && !startsUpper(name)) || hasLocalJSBinding(object, lang, content, owner) {
+			return lsp.Location{}, false
+		}
 		if startsUpper(name) {
 			if target, ok := h.quickshellSingletonLocation(root, lang, content, uri, owner, name, ""); ok {
 				return target, true
@@ -41,7 +48,10 @@ func (h *Handler) findSingletonDefinition(node, root *gotreesitter.Node, lang *g
 		alias := object.ChildByFieldName("object", lang)
 		name := object.ChildByFieldName("property", lang)
 		if alias != nil && alias.Type(lang) == "identifier" && name != nil && name.Type(lang) == "property_identifier" {
-			return h.quickshellSingletonLocation(root, lang, content, uri, text(alias), text(name), text(node))
+			qualifier, singleton := text(alias), text(name)
+			if startsUpper(singleton) && !hasLocalJSBinding(alias, lang, content, qualifier) {
+				return h.quickshellSingletonLocation(root, lang, content, uri, qualifier, singleton, text(node))
+			}
 		}
 	}
 	return lsp.Location{}, false
