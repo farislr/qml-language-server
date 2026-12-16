@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/owenrumney/go-lsp/lsp"
@@ -125,6 +126,91 @@ func TestDefinitionWorkspaceWithoutURIReturnsEmpty(t *testing.T) {
 	}
 	if len(locs) != 0 {
 		t.Errorf("expected no locations for orphaned workspace symbol, got %d", len(locs))
+	}
+}
+
+func TestDefinitionJumpsToPropertyDeclaration(t *testing.T) {
+	const doc = `import QtQuick
+
+Item {
+    id: root
+    property int count: 1
+    property alias outerCount: root.count
+    property int copy:count + 1
+
+    Item {
+        id: child
+        property int count: 2
+        property int ownCopy: count
+        property int rootCopy: root.count
+        property int childCopy: child.count
+        property int unknownCopy: other.count
+        property int aliasCopy: root.outerCount
+    }
+
+    Item {
+        property int inheritedCopy: count
+        count: 3
+    }
+
+    Item {
+        property int x;
+        x: 4
+    }
+
+    component Inner: Item {
+        id: root
+        property int count: 5
+        property int innerCopy: root.count
+    }
+}
+`
+	const uri = "test://property-definition.qml"
+	h := newTestHandler(t, uri, doc)
+	for _, tc := range []struct {
+		name string
+		use  string
+		decl string
+	}{
+		{"bare expression", "copy:|count", "count: 1"},
+		{"nearest object", "ownCopy: |count", "count: 2"},
+		{"enclosing object", "inheritedCopy: |count", "count: 1"},
+		{"qualified root", "rootCopy: root.|count", "count: 1"},
+		{"qualified child", "childCopy: child.|count", "count: 2"},
+		{"alias target", "outerCount: root.|count", "count: 1"},
+		{"alias declaration", "aliasCopy: root.|outerCount", "outerCount: root"},
+		{"unknown qualifier", "unknownCopy: other.|count", ""},
+		{"binding does not use enclosing declaration", "    |count: 3", ""},
+		{"binding in declaring object", "        |x: 4", "x;"},
+		{"inline component ID scope", "innerCopy: root.|count", "count: 5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			left, right, _ := strings.Cut(tc.use, "|")
+			pos := posOf(t, doc, left+right, 0)
+			pos.Character += len(left)
+			locations, err := h.Definition(context.Background(), &lsp.DefinitionParams{
+				TextDocumentPositionParams: lsp.TextDocumentPositionParams{
+					TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+					Position:     pos,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.decl == "" {
+				if len(locations) != 0 {
+					t.Fatalf("got %v, want no definition", locations)
+				}
+				return
+			}
+			start := posOf(t, doc, tc.decl, 0)
+			end := start
+			end.Character += strings.IndexAny(tc.decl, ":;")
+			want := lsp.Location{URI: uri, Range: lsp.Range{Start: start, End: end}}
+			if len(locations) != 1 || locations[0] != want {
+				t.Fatalf("got %v, want %v", locations, want)
+			}
+		})
 	}
 }
 

@@ -32,7 +32,136 @@ func (h *Handler) Definition(_ context.Context, params *lsp.DefinitionParams) ([
 		return nil, nil
 	}
 
+	// At the first character of a name, the cursor can land on the preceding dot.
+	propertyNode := node
+	if node.EndByte() == offset && isWordByte(contentByteAt(content, offset)) {
+		propertyNode = findSmallestNodeAt(root, offset+1, lang)
+	}
+	if target := findPropertyDefinition(propertyNode, root, lang, content); target != nil {
+		return []lsp.Location{nodeLocation(uri, content, target)}, nil
+	}
 	return findDefinition(node, lang, content, root, uri), nil
+}
+
+func findPropertyDefinition(node, root *gotreesitter.Node, lang *gotreesitter.Language, content []byte) *gotreesitter.Node {
+	if node == nil {
+		return nil
+	}
+	switch node.Type(lang) {
+	case "property_identifier":
+		member := node.Parent()
+		if member == nil || member.ChildByFieldName("property", lang) != node {
+			return nil
+		}
+		receiver := member.ChildByFieldName("object", lang)
+		if receiver == nil || receiver.Type(lang) != "identifier" {
+			return nil
+		}
+		id := string(content[receiver.StartByte():receiver.EndByte()])
+		name := string(content[node.StartByte():node.EndByte()])
+		scope := propertyComponentScope(node, root, lang, content)
+		var target *gotreesitter.Node
+		walkTree(scope, func(n *gotreesitter.Node) bool {
+			if target != nil || (n != scope && isPropertyComponentBoundary(n, lang, content)) {
+				return false
+			}
+			if n.Type(lang) == "ui_binding" && bindingName(n, lang, content) == "id" &&
+				bindingValueIdentifier(n, lang, content) == id {
+				target = propertyInInitializer(enclosingInitializer(n, lang), lang, content, name)
+			}
+			return target == nil
+		})
+		return target
+	case "identifier":
+		return findUnqualifiedPropertyDefinition(node, lang, content, string(content[node.StartByte():node.EndByte()]))
+	}
+	return nil
+}
+
+func findUnqualifiedPropertyDefinition(node *gotreesitter.Node, lang *gotreesitter.Language, content []byte, name string) *gotreesitter.Node {
+	child := node
+	for n := node.Parent(); n != nil; child, n = n, n.Parent() {
+		switch n.Type(lang) {
+		case "ui_binding":
+			binding := n.ChildByFieldName("name", lang)
+			if binding == node && name != "id" {
+				return propertyInInitializer(enclosingInitializer(n, lang), lang, content, name)
+			}
+			if n.ChildByFieldName("value", lang) == child && bindingName(n, lang, content) != "id" {
+				return findEnclosingProperty(n, lang, content, name)
+			}
+			return nil
+		case "ui_property":
+			if n.ChildByFieldName("value", lang) == child {
+				return findEnclosingProperty(n, lang, content, name)
+			}
+			return nil
+		case "statement_block", "arrow_function", "function_expression", "generator_function",
+			"member_expression", "nested_identifier", "ui_object_initializer":
+			return nil
+		}
+	}
+	return nil
+}
+
+func findEnclosingProperty(node *gotreesitter.Node, lang *gotreesitter.Language, content []byte, name string) *gotreesitter.Node {
+	for n := node.Parent(); n != nil; n = n.Parent() {
+		if isPropertyComponentBoundary(n, lang, content) {
+			break
+		}
+		if n.Type(lang) == "ui_object_initializer" {
+			if target := propertyInInitializer(n, lang, content, name); target != nil {
+				return target
+			}
+		}
+	}
+	return nil
+}
+
+func enclosingInitializer(node *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
+	for n := node.Parent(); n != nil; n = n.Parent() {
+		if n.Type(lang) == "ui_object_initializer" {
+			return n
+		}
+	}
+	return nil
+}
+
+func propertyInInitializer(initializer *gotreesitter.Node, lang *gotreesitter.Language, content []byte, name string) *gotreesitter.Node {
+	if initializer == nil {
+		return nil
+	}
+	for i := range initializer.NamedChildCount() {
+		n := initializer.NamedChild(i)
+		if n.Type(lang) != "ui_property" {
+			continue
+		}
+		if declaration := n.ChildByFieldName("name", lang); declaration != nil &&
+			string(content[declaration.StartByte():declaration.EndByte()]) == name {
+			return declaration
+		}
+	}
+	return nil
+}
+
+func propertyComponentScope(node, root *gotreesitter.Node, lang *gotreesitter.Language, content []byte) *gotreesitter.Node {
+	for n := node.Parent(); n != nil; n = n.Parent() {
+		if isPropertyComponentBoundary(n, lang, content) {
+			return n
+		}
+	}
+	return root
+}
+
+func isPropertyComponentBoundary(node *gotreesitter.Node, lang *gotreesitter.Language, content []byte) bool {
+	switch node.Type(lang) {
+	case "ui_inline_component":
+		return true
+	case "ui_object_definition":
+		return objectDefinitionTypeName(node, lang, content) == "Component"
+	default:
+		return false
+	}
 }
 
 func findDefinition(node *gotreesitter.Node, lang *gotreesitter.Language, content []byte, root *gotreesitter.Node, uri lsp.DocumentURI) []lsp.Location {
